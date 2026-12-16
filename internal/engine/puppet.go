@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 )
 
 const PuppetPressFloorMS = 10.0 / 60 * 1000
@@ -74,8 +75,35 @@ func NewPuppetController(d *ScriptDispatch, e *Executor, audio AudioSink, read f
 
 var idleLine = regexp.MustCompile(`(?i)^idle [1-4]$`)
 
-func Subtitled(line df.PuppetDialogue) bool {
-	return line.Raw != "" && !strings.HasPrefix(line.Raw, "*") && !idleLine.MatchString(line.Ident) && strings.Trim(line.Raw, " ") != ""
+// Lines spoken over a movie or a photo, and those right after one, begin with
+// the studio's own cue: "*CONK.MOV: (VO) You know his wife, Beatrix". The
+// original hid every line starting with an asterisk, and with it about a
+// hundred spoken lines. Only the cue is hidden here; an asterisk without a
+// cue marks a sound or gesture, which has no words.
+var (
+	spokenCue  = regexp.MustCompile(`(?i)^(?:\*?\s*\w+\.mov\b:?\s*(?:\(vo\)|vo\b)?:?|\*\s*(?:\(vo\)|vo\b|voice over\b)(?:--)?)\s*`)
+	actingNote = regexp.MustCompile(`^WITH (?:SOME EMOTION|DISTASTE ABOUT IT ALL\.)\s+|\s+EERIE FADE OUT\s*$`)
+)
+
+// SubtitleText returns the words a line speaks, or nothing for lines that
+// must not be subtitled.
+func SubtitleText(line df.PuppetDialogue) string {
+	if strings.Trim(line.Raw, " ") == "" || idleLine.MatchString(line.Ident) {
+		return ""
+	}
+	cue := spokenCue.FindString(line.Text)
+	if cue == "" {
+		if strings.HasPrefix(line.Raw, "*") {
+			return ""
+		}
+		return line.Text
+	}
+	words := actingNote.ReplaceAllString(line.Text[len(cue):], "")
+	if !strings.ContainsFunc(words, unicode.IsLower) {
+		// "(VO) WHISTLING ROW YOUR BOAT" is a sound, not speech.
+		return ""
+	}
+	return words
 }
 func (c *PuppetController) OpenPuppetFile(name string) bool {
 	key := strings.ToLower(name)
@@ -174,11 +202,8 @@ func (c *PuppetController) Speak(task *Task, ident string) {
 	c.playLine(task, p, line)
 }
 func (c *PuppetController) playLine(task *Task, p *PuppetState, line df.PuppetDialogue) {
-	p.Subtitle = ""
+	p.Subtitle = SubtitleText(line)
 	p.subtitleTiming = nil
-	if Subtitled(line) {
-		p.Subtitle = line.Text
-	}
 	p.StanceIdx = line.Stance
 	seconds := math.Max(1, float64(len([]rune(line.Raw)))/15)
 	audio, err := df.DecodeAudio(p.Pup.File.Data(line.AudioLocation), nil)

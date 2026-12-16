@@ -155,6 +155,84 @@ func begin():
 	player.adaptive_hold_ms = 1500
 	player.sync_adaptive_layout()
 	check(player.adaptive_active,"exploration restored after hold checks")
+	# A location sign hangs where the right panel is: the panel slides below it,
+	# waits there while corridors flash more signs past, and then returns.
+	player.sign_linger_ms = 300
+	var resting = []
+	for c in player.adaptive.controls:
+		resting.append(c.display)
+	var touching = player.touch_enabled
+	for touch in [false,true]:
+		player.touch_enabled = touch
+		recorder.metadata = steady.duplicate(true)
+		recorder.metadata["sign_bottom"] = 49
+		player.sync_adaptive_layout()
+		yield(create_timer(0.05),"timeout")
+		player.sync_adaptive_layout()
+		var halfway = player.adaptive.sign_shift
+		check(halfway > 0 and halfway < 50,"the right panel slides instead of jumping")
+		for _step in range(40):
+			yield(create_timer(0.02),"timeout")
+			player.sync_adaptive_layout()
+		var sign_rect = Rect2(370*player.layout_size.x/512,0,131*player.layout_size.x/512,49*player.layout_size.y/264)
+		check(not player.adaptive.panels[1].intersects(sign_rect),"the right panel clears the sign")
+		var right = [player.adaptive.notes_display]
+		for c in player.adaptive.controls:
+			check(not c.display.intersects(sign_rect),c.name + " clears the sign")
+			var middle = c.display.position+c.display.size/2
+			check(player.adaptive.screen_to_game(middle) == Vector2(c.aim_x,c.aim_y),c.name + " works where it is drawn")
+			if c.name in ["watch","map"]:
+				right.append(c.display)
+		for a in right:
+			check(Rect2(Vector2.ZERO,player.layout_size).encloses(a),"the lowered panel stays on screen")
+			for b in right:
+				check(a == b or not a.intersects(b),"lowered controls do not overlap")
+			if touch:
+				for control in ["space","escape","keyboard"]:
+					check(not player.touch_control_bounds(control).intersects(a),"lowered controls clear touch control " + control)
+		recorder.metadata["sign_bottom"] = 0
+		player.sync_adaptive_layout()
+		yield(create_timer(0.1),"timeout")
+		player.sync_adaptive_layout()
+		check(player.adaptive.sign_shift > 50,"the panel stays down between signs")
+		for _step in range(60):
+			yield(create_timer(0.02),"timeout")
+			player.sync_adaptive_layout()
+		check(player.adaptive.sign_shift == 0,"the panel returns once the signs are gone")
+		for i in range(resting.size()):
+			check(player.adaptive.controls[i].display == resting[i],"controls return to their places")
+	player.touch_enabled = touching
+	# A long film puts the whole interface away and brings it back.
+	recorder.metadata = steady.duplicate(true)
+	recorder.metadata["cutscene"] = true
+	recorder.metadata.controls = []
+	player.sync_adaptive_layout()
+	check(player.adaptive_active and player.adaptive.panels.empty() and player.adaptive.controls.empty() and player.adaptive.navigation.empty(),"a long film shows no side panels or move arrow")
+	check(not player.layout_switch.visible and player.notes_tray_rect().size == Vector2.ZERO,"a long film shows no layout switch or notes button")
+	yield(VisualServer, "frame_post_draw")
+	recorder.metadata = steady.duplicate(true)
+	recorder.metadata["eligible"] = false
+	recorder.metadata["hold"] = true
+	player.sync_adaptive_layout()
+	check(player.adaptive.panels.empty() and not player.layout_switch.visible,"the panels do not flash between films")
+	recorder.metadata = steady.duplicate(true)
+	player.sync_adaptive_layout()
+	check(player.adaptive.panels.size() == 2 and player.adaptive.controls.size() == 4 and player.layout_switch.visible,"the side panels return after the film")
+	# The Notes button goes away for films in Classic too.
+	player.config.set_value("graphics","adaptive_exploration",false)
+	player.scratchpad.tray.visible = true
+	recorder.metadata = steady.duplicate(true)
+	recorder.metadata["cutscene"] = true
+	recorder.metadata["eligible"] = false
+	player.cutscene_polled_ms = -1000
+	player.sync_adaptive_layout()
+	check(not player.adaptive_active and player.notes_tray_rect().size == Vector2.ZERO and not player.notes_tray_shown(),"a long film hides the notes button in Classic")
+	recorder.metadata = steady.duplicate(true)
+	player.cutscene_polled_ms = -1000
+	player.sync_adaptive_layout()
+	check(player.notes_tray_rect().size != Vector2.ZERO,"the notes button returns in Classic")
+	player.config.set_value("graphics","adaptive_exploration",true)
+	player.sync_adaptive_layout()
 	# A new voyage has only the life ring, the move arrow and the Help button;
 	# the bag, watch and map are not Frank's yet.
 	var voyage = steady.duplicate(true)

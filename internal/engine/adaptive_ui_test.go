@@ -413,3 +413,81 @@ func TestAdaptiveVectorAlphaKeepsOriginalTargets(t *testing.T) {
 		t.Fatal("vector edges changed input targets")
 	}
 }
+
+// Location signs hang in the picture's upper right corner, where the right
+// side panel is; the panel needs to know how far down they reach.
+func TestAdaptiveReportsLocationSign(t *testing.T) {
+	p := adaptiveTestPlayer(t)
+	if l := p.AdaptiveLayout(); !l.Eligible || l.SignBottom != 0 {
+		t.Fatalf("sign reported without one: %+v", l)
+	}
+	p.Host.Session.Props.Instance("life", "signs")
+	sign := p.Host.Session.Props.Get("signs")
+	sign.AnchorX, sign.AnchorY = 490, 40
+	r, err := sign.ScreenRect()
+	if err != nil || r == nil {
+		t.Fatal(err)
+	}
+	if l := p.AdaptiveLayout(); !l.Eligible || l.SignBottom != r.Y+float64(r.H) {
+		t.Fatalf("sign ends at %v: %+v", r.Y+float64(r.H), l)
+	}
+	sign.AnchorX, sign.AnchorY = 490, 200
+	if l := p.AdaptiveLayout(); l.SignBottom != 0 {
+		t.Fatal("a sign in the middle of the picture moves the panel")
+	}
+	sign.AnchorX, sign.AnchorY = 490, 40
+	sign.Visible = false
+	if l := p.AdaptiveLayout(); l.SignBottom != 0 {
+		t.Fatal("hidden sign reported")
+	}
+}
+
+func TestAdaptiveCutsceneHidesControls(t *testing.T) {
+	p := adaptiveTestPlayer(t)
+	play := func(frames int, interval float64, regions bool) AdaptiveLayout {
+		seg := &df.MovieSegment{Width: 512, Height: 264, Frames: make([]df.MovieFrame, frames)}
+		p.Host.Director.Movies.active = &activeMovie{name: "test.mov", mov: &df.Movie{Segments: []df.MovieSegment{*seg}}, seg: seg, frames: cutsceneTestFrames(seg), interval: interval, hasRegions: regions}
+		return p.AdaptiveLayout()
+	}
+	if l := play(300, 80, false); !l.Eligible || !l.Cutscene || len(l.Controls) != 0 {
+		t.Fatalf("a long film keeps its controls: %+v", l)
+	}
+	// Lifts and ladders are over in three seconds or less; hiding the panels would flash.
+	if l := play(14, 214, false); !l.Eligible || l.Cutscene || len(l.Controls) == 0 {
+		t.Fatalf("a short ride hides the controls: %+v", l)
+	}
+	if l := play(300, 80, true); l.Cutscene {
+		t.Fatal("a movie waiting for clicks is no cutscene")
+	}
+	p.Host.Director.Movies.active = nil
+	if l := p.AdaptiveLayout(); !l.Eligible || l.Cutscene || len(l.Controls) != 5 {
+		t.Fatalf("controls did not return: %+v", l)
+	}
+}
+
+// cutsceneTestFrames holds one ready picture, so no film has to be decoded.
+func cutsceneTestFrames(seg *df.MovieSegment) *MovieFrames {
+	f := NewMovieFrames(seg)
+	f.imageIndex[0] = f.images.PushBack(movieImageEntry{0, &MovieImage{Pixels: make([]byte, 512*264), Width: 512, Height: 264, ID: 1}})
+	return f
+}
+
+// The opening film puts the interface away; climbing the funnel does not.
+func TestOwnedCutsceneMovies(t *testing.T) {
+	for file, want := range map[string]bool{"ocredits.mov": true, "bktoship.mov": true, "opentour.mov": true, "stackup.mov": false, "elevgs.mov": false} {
+		p := NewPlayer(&testPlayerBridge{read: os.ReadFile})
+		if err := p.Boot(PlayerConfig{Index: ownedFiles(t).Index}); err != nil {
+			t.Fatal(err)
+		}
+		movies := p.Host.Director.Movies
+		if err := movies.Play(nil, file, 0); err != nil {
+			t.Fatal(err)
+		}
+		if !movies.Playing() {
+			t.Errorf("%s did not play", file)
+		} else if movies.LongFilm() != want {
+			t.Errorf("%s: long film = %v", file, !want)
+		}
+		p.Close()
+	}
+}

@@ -41,6 +41,12 @@ type AdaptiveLayout struct {
 	// AtlasSlots is the atlas width in 128-pixel control slots.
 	AtlasSlots int               `json:"atlas_slots"`
 	Controls   []AdaptiveControl `json:"controls"`
+	// Cutscene marks a long film. The interface is put away until it ends.
+	Cutscene bool `json:"cutscene"`
+	// SignBottom is how far down the world picture a location sign in its
+	// upper right corner reaches, or 0 without one. The right side panel
+	// makes room for it.
+	SignBottom float64 `json:"sign_bottom"`
 }
 
 // handSlot is the atlas slot after the five toolbar controls.
@@ -110,6 +116,7 @@ func (p *Player) AdaptiveLayout() AdaptiveLayout {
 	// Movement fades, door transitions and world-sized movies (including
 	// climbing) use the same world rectangle. They do not need the bottom bar.
 	worldMovie := false
+	out.Cutscene = d.Movies.LongFilm()
 	if d.Movies.Playing() {
 		movie, err := d.Movies.Frame()
 		if err != nil || movie == nil || movie.MovieImage == nil || movie.OriginX < 0 || movie.OriginY < 0 || movie.OriginX+movie.Width > 512 || movie.OriginY+movie.Height > 264 {
@@ -137,6 +144,10 @@ func (p *Player) AdaptiveLayout() AdaptiveLayout {
 	}
 	flat := d.flatImage()
 	if flat == nil || flat.Width != 512 || flat.Height != 384 {
+		return out
+	}
+	if out.Cutscene {
+		out.Eligible, out.Reason = true, "cutscene"
 		return out
 	}
 	// From here on the screen is the ordinary exploration picture, only not
@@ -170,6 +181,9 @@ func (p *Player) AdaptiveLayout() AdaptiveLayout {
 		if prop.Shop.Name == "house.shp" && (prop.Name == "door" || prop.Name == "signs" || prop.Name == "baby") {
 			r, err := prop.ScreenRect()
 			if err == nil && r != nil && r.K == 1 && r.Y < 264 && r.Y+float64(r.H) <= 264 {
+				if prop.Name == "signs" && r.X >= 256 && r.Y < 88 {
+					out.SignBottom = r.Y + float64(r.H)
+				}
 				continue
 			}
 		}

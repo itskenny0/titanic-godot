@@ -140,6 +140,28 @@ func movieIsCutscene(mov *df.Movie) bool {
 	return frames > 1 && !inWorld
 }
 
+// longMovieMS separates films, 19 seconds and more inside the world picture,
+// from the lifts and ladders, which are over in three or less.
+const longMovieMS = 6000
+
+// LongFilm reports a movie to sit back and watch: nothing in it waits for a
+// click and it lasts long enough that putting the interface away does not
+// flash.
+func (p *MoviePlayer) LongFilm() bool {
+	m := p.active
+	if m == nil || m.hasRegions || m.interval <= 0 {
+		return false
+	}
+	frames := 0
+	for i := range m.mov.Segments {
+		if df.MovieHasRegions(&m.mov.Segments[i]) {
+			return false
+		}
+		frames += len(m.mov.Segments[i].Frames)
+	}
+	return float64(frames)*m.interval >= longMovieMS
+}
+
 func (p *MoviePlayer) load(name string, start int) (bool, error) {
 	key := strings.ToLower(name)
 	p.played.Set(key, true)

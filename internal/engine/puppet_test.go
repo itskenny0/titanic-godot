@@ -198,9 +198,46 @@ func TestSubtitleRules(t *testing.T) {
 		raw, ident string
 		want       bool
 	}{{"", "hello", false}, {"   ", "hello", false}, {"*command", "hello", false}, {"stage direction", "IDLE 4", false}, {"Hello", "line", true}, {"\t", "line", true}} {
-		if Subtitled(df.PuppetDialogue{Raw: v.raw, Ident: v.ident}) != v.want {
+		if (SubtitleText(df.PuppetDialogue{Raw: v.raw, Text: v.raw, Ident: v.ident}) != "") != v.want {
 			t.Fatal(v)
 		}
+	}
+}
+
+// Lines spoken over a movie or photo carry the studio's own cue in front of
+// the words. The words are speech; the cue is not.
+func TestSubtitleStudioCues(t *testing.T) {
+	for raw, want := range map[string]string{
+		"*CONK.MOV: (VO) White Star's best officer-or 'was'...": "White Star's best officer-or 'was'...",
+		"*RUBY.MOV: They say he smuggles art.":                  "They say he smuggles art.",
+		"*NOTE.MOV Such a list":                                 "Such a list",
+		"*TOUR3.MOV  VO They have":                              "They have",
+		"*tour2.mov vo These are":                               "These are",
+		"*TOUR1.MOV VO: At over":                                "At over",
+		"*HONOR.MOV: VO Honor and Glory.":                       "Honor and Glory.",
+		"*VO I'll never forget it.":                             "I'll never forget it.",
+		"*VO--Ahem...Excuse me.":                                "Ahem...Excuse me.",
+		"*VOICE OVER ...Where did I":                            "...Where did I",
+		"TOUR10.MOV VO We really":                               "We really",
+		"BOSS.MOV: VO WITH SOME EMOTION Good Lord!":             "Good Lord!",
+		"BOSS.MOV: VO WITH DISTASTE ABOUT IT ALL. I am sorry,":  "I am sorry,",
+		"BOSS.MOV: VO We can't be. EERIE FADE OUT ":             "We can't be.",
+		"Hello there":                                           "Hello there",
+		"Voices carry":                                          "Voices carry",
+		"*(VO) WHISTLING ROW YOUR BOAT":                         "",
+		"*HE DRINKS.":                                           "",
+		"*Purser holds the cufflink.":                           "",
+		"*blink":                                                "",
+		"*":                                                     "",
+		"*CONK.MOV: (VO) ":                                      "",
+	} {
+		line := df.PuppetDialogue{Raw: raw, Text: raw, Ident: "line"}
+		if got := SubtitleText(line); got != want {
+			t.Errorf("%q: got %q, want %q", raw, got, want)
+		}
+	}
+	if SubtitleText(df.PuppetDialogue{Raw: "*VO Psst", Text: "*VO Psst", Ident: "idle 4"}) != "" {
+		t.Error("idle chatter got a subtitle")
 	}
 }
 func TestPuppetCancellation(t *testing.T) {

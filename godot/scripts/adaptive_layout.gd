@@ -12,15 +12,39 @@ const UPPER_Y = 24
 const LOWER_Y = 110
 const SWITCH_Y = 196
 var notes_display = Rect2()
+# How far the right panel has moved down to clear a location sign. Beside the
+# touch buttons its controls also shrink, to end above the first of them.
+const PANEL_Y = 16
+const TOUCH_SHIFT = 64.0
+var sign_shift = 0.0
+var above_touch = false
+
+# The sign's lower edge is in the 264 rows of the world picture. The compass on
+# the funnels reaches too low to leave any room above the touch buttons, so
+# with those the panel stays where it is.
+func shift_for_sign(sign_bottom, size, touch):
+	if sign_bottom <= 0:
+		return 0.0
+	var shift = max(0.0, ceil(sign_bottom * size.y / 264.0) + 4 - PANEL_Y)
+	return 0.0 if touch and shift > TOUCH_SHIFT else shift
 
 func configure(size, metadata, roomy = false):
 	rail = 96.0 if roomy else 72.0
-	panels = [Rect2(4,16,rail-8,352),Rect2(size.x-rail+4,16,rail-8,352)]
 	# Keep every world pixel and click target, filling the viewport behind the UI.
 	world = Rect2(Vector2.ZERO, size)
 	controls.clear()
-	notes_display = Rect2(size.x - rail + 6, SWITCH_Y, rail - 12, 26)
 	navigation = {}
+	if metadata.get("cutscene", false):
+		panels = []
+		notes_display = Rect2()
+		return
+	var crowding = clamp(sign_shift / 60.0, 0.0, 1.0) if above_touch else 0.0
+	var right_height = 80 - 36 * crowding
+	var right_gap = 6 - 2 * crowding
+	var right_upper = UPPER_Y + sign_shift
+	var right_lower = right_upper + right_height + right_gap
+	panels = [Rect2(4,PANEL_Y,rail-8,352),Rect2(size.x-rail+4,PANEL_Y+sign_shift,rail-8,352-sign_shift)]
+	notes_display = Rect2(size.x - rail + 6, right_lower + right_height + right_gap, rail - 12, 26 - 2 * crowding)
 	var hand = null
 	var help = null
 	for original in metadata.get("controls", []):
@@ -38,7 +62,10 @@ func configure(size, metadata, roomy = false):
 			continue
 		var left = c.name in ["life", "bag"]
 		var upper = c.name in ["life", "watch"]
-		c.display = Rect2(6 if left else size.x - rail + 6, UPPER_Y if upper else LOWER_Y, rail-12, 80)
+		if left:
+			c.display = Rect2(6, UPPER_Y if upper else LOWER_Y, rail-12, 80)
+		else:
+			c.display = Rect2(size.x - rail + 6, right_upper if upper else right_lower, rail-12, right_height)
 		controls.append(c)
 	# An item taken out of the bag waits beside the move arrow, as it waited
 	# beside the bag in the original, clear of the panels and touch controls.
@@ -51,7 +78,7 @@ func configure(size, metadata, roomy = false):
 	# The Help button of a new voyage takes the place of a toolbar item Frank
 	# does not have yet; the lower rails belong to the touch controls.
 	if help != null:
-		var spots = [Rect2(6,LOWER_Y,rail-12,80), Rect2(size.x-rail+6,LOWER_Y,rail-12,80), Rect2(size.x-rail+6,UPPER_Y,rail-12,80)]
+		var spots = [Rect2(6,LOWER_Y,rail-12,80), Rect2(size.x-rail+6,right_lower,rail-12,right_height), Rect2(size.x-rail+6,right_upper,rail-12,right_height)]
 		var x = (size.x - (rail - 12)) / 2
 		if not navigation.empty():
 			x = navigation_display.end.x + 12

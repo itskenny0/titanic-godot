@@ -36,6 +36,14 @@ var prefer_classic_now = false
 # Full-screen movies, conversations and menus still switch at once.
 var adaptive_hold_ms = 1500
 var adaptive_leaving_since = -1
+# The right panel stays below a location sign for a while after it is gone:
+# walking a corridor shows one sign after another.
+var sign_linger_ms = 3000
+var sign_seen_ms = 0
+var sign_slid_ms = 0
+var sign_target = 0.0
+var adaptive_cutscene = false
+var cutscene_polled_ms = -1000
 var layout_switch
 var adaptive_metadata = {}
 var adaptive_atlas_image = Image.new()
@@ -96,6 +104,10 @@ var dialogue_active = false
 # A new set of replies starts on the first one, selected but not drawn, so
 # the keys never continue from where the previous answers were.
 var dialogue_preselected = false
+# The mouse was used last. A controller may still be plugged in, so targets
+# are then preselected in the same hidden way in close-ups and movies.
+var mouse_active = false
+var pointer_synthetic = false
 var dialogue_request = null
 var dialogue_metadata = {}
 var dialogue_choice_dialog = null
@@ -1250,6 +1262,8 @@ func set_adaptive_active(active):
 
 func sync_adaptive_layout():
 	adaptive_available = false
+	if not adaptive_enabled() or not adaptive_widescreen():
+		poll_classic_cutscene()
 	if not adaptive_enabled() or not adaptive_widescreen() or modal != null or runtime == null or runtime_failed or not has_frame:
 		adaptive_leaving_since = -1
 		set_adaptive_active(false)
@@ -1262,6 +1276,9 @@ func sync_adaptive_layout():
 		adaptive_text = text
 		adaptive_parsed = JSON.parse(text).result
 	var metadata = adaptive_parsed
+	# Between two films the screen is on hold for a moment; stay as it was.
+	if metadata is Dictionary and not metadata.get("hold", false):
+		set_adaptive_cutscene(metadata.get("cutscene", false))
 	if not metadata is Dictionary or not metadata.get("eligible", false) or not adaptive_overlays_fit():
 		if adaptive_active and not prefer_classic_now and metadata is Dictionary and metadata.get("hold", false) and adaptive_overlays_fit():
 			var now = OS.get_ticks_msec()
@@ -1283,10 +1300,15 @@ func sync_adaptive_layout():
 		update_layout_switch()
 		return
 	adaptive_metadata = metadata
-	var configured = [text, layout_size, adaptive_roomy()]
+	slide_right_panel(metadata.get("sign_bottom", 0))
+	var configured = [text, layout_size, adaptive_roomy(), adaptive.sign_shift, adaptive.above_touch]
 	if configured != adaptive_configured:
 		adaptive_configured = configured
 		adaptive.configure(layout_size, metadata, adaptive_roomy())
+		if is_instance_valid(scratchpad):
+			scratchpad.update_tray()
+		cursor_layer.update()
+		update()
 	var atlas_scale = int(metadata.get("atlas_scale",1))
 	if not atlas_scale in [1,2]:
 		adaptive_available = false
@@ -1314,10 +1336,51 @@ func sync_adaptive_layout():
 	set_adaptive_active(true)
 	update_layout_switch()
 
+# Without side panels only the Notes button has to know about long films, and
+# a quarter of a second is soon enough for that.
+func poll_classic_cutscene():
+	if runtime == null or runtime_failed or not (adaptive_cutscene or notes_tray_shown()):
+		set_adaptive_cutscene(false)
+		return
+	var now = OS.get_ticks_msec()
+	if now - cutscene_polled_ms < 250:
+		return
+	cutscene_polled_ms = now
+	var metadata = JSON.parse(runtime.query("adaptive_layout")).result
+	if metadata is Dictionary and not metadata.get("hold", false):
+		set_adaptive_cutscene(metadata.get("cutscene", false))
+
+func set_adaptive_cutscene(on):
+	if adaptive_cutscene == on:
+		return
+	adaptive_cutscene = on
+	if is_instance_valid(scratchpad):
+		scratchpad.update_tray()
+
+func slide_right_panel(sign_bottom):
+	var now = OS.get_ticks_msec()
+	var elapsed = min(now - sign_slid_ms, 100)
+	sign_slid_ms = now
+	adaptive.above_touch = touch_enabled
+	# A control must not move away under a held click.
+	if pointer_pressed:
+		return
+	var target = adaptive.shift_for_sign(sign_bottom, layout_size, touch_enabled)
+	if target > 0:
+		sign_seen_ms = now
+	if target > 0 or now - sign_seen_ms >= sign_linger_ms:
+		sign_target = target
+	if not adaptive_active:
+		# Nothing is on screen yet that could slide.
+		adaptive.sign_shift = sign_target
+		return
+	var shift = lerp(adaptive.sign_shift, sign_target, 1.0 - exp(-elapsed / 80.0))
+	adaptive.sign_shift = sign_target if abs(shift - sign_target) < 0.5 else shift
+
 func update_layout_switch():
 	if not is_instance_valid(layout_switch):
 		return
-	layout_switch.visible = adaptive_available and modal == null and not touch_editing and adaptive_widescreen()
+	layout_switch.visible = adaptive_available and not adaptive_cutscene and modal == null and not touch_editing and adaptive_widescreen()
 	layout_switch.text = "Classic" if adaptive_active else "Side panels"
 	layout_switch.rect_position = Vector2(6,adaptive.SWITCH_Y) if adaptive_active else Vector2(6,24)
 	layout_switch.rect_size = Vector2(adaptive.rail-12 if adaptive_active else max(60,game_origin.x-12),26)
@@ -1395,12 +1458,15 @@ func draw_adaptive():
 	for c in adaptive.controls:
 		var highlighted = pointer_visible and c.display.has_point(display_pointer)
 		draw_style_box(adaptive_hover_style if highlighted else adaptive_button_style,c.display)
-		var scale = min((c.display.size.x-8)/c.w,58.0/c.h)
+		# Controls squeezed between a sign and the touch buttons lose their label.
+		var labelled = c.display.size.y >= 80
+		var room = 58.0 if labelled else c.display.size.y-8
+		var scale = min((c.display.size.x-8)/c.w,room/c.h)
 		var size = Vector2(c.w,c.h)*scale
-		var destination = Rect2(c.display.position+Vector2((c.display.size.x-size.x)/2,4+(58-size.y)/2),size)
+		var destination = Rect2(c.display.position+Vector2((c.display.size.x-size.x)/2,4+(room-size.y)/2),size)
 		draw_texture_rect_region(adaptive_atlas_texture,destination,Rect2(Vector2(c.slot*128,0)*adaptive_atlas_scale,Vector2(c.w,c.h)*adaptive_atlas_scale))
-		var font = get_font_for("11px Arial")
-		draw_string(font,c.display.position+Vector2(6,74),c.label,UIStyle.INK)
+		if labelled:
+			draw_string(get_font_for("11px Arial"),c.display.position+Vector2(6,74),c.label,UIStyle.INK)
 	# Keep the entire arrow visible at the bottom of the expanded world.
 	if not adaptive.navigation.empty():
 		var n = adaptive.navigation
@@ -1434,12 +1500,15 @@ func display_cursor_name():
 		return "arrow"
 	return pointer_name
 
+func selection_shown():
+	return modal == null and not dialogue_preselected and controller_selection >= 0 and controller_selection < controller_surface.targets.size()
+
 func draw_cursor():
 	if modal == null and not hotspots.empty():
 		draw_hotspots()
 	if touch_enabled and modal != null:
 		return
-	if modal == null and not dialogue_preselected and controller_selection >= 0 and controller_selection < controller_surface.targets.size():
+	if selection_shown():
 		var target = controller_surface.targets[controller_selection]
 		var circle = selection_circle(target)
 		cursor_layer.draw_arc(circle.center, circle.radius, 0, TAU, 64, Color(0.78,0.68,0.45,0.50), 1.4, true)
@@ -1795,6 +1864,10 @@ func _input(event):
 	if event is InputEventMouseMotion or event is InputEventMouseButton:
 		if not controller_pointer_event:
 			set_pointer_visible(true)
+		# Touches arrive as mouse events too, from device -1; the on-screen
+		# Select button still needs a visible selection.
+		if not pointer_synthetic:
+			mouse_active = event.device != -1
 		display_pointer = event.position
 		var local = display_to_game(event.position)
 		# A selected world target can sit behind the translucent controls. Keep
@@ -1888,14 +1961,19 @@ func dispatch_pointer(event):
 	# through global Input would apply the window's scaling a second time.
 	# Godot 3 retains SceneTree's handled flag after a mapped button event.
 	# Deliver game input directly so a held stick keeps moving after that event.
+	mouse_active = false
+	pointer_synthetic = true
 	_input(event)
+	pointer_synthetic = false
 	if modal == null:
 		_unhandled_input(event)
 		return
 	var viewport = get_viewport()
 	var local_handling = viewport.is_handling_input_locally()
 	viewport.set_handle_input_locally(true)
+	pointer_synthetic = true
 	viewport.input(event)
+	pointer_synthetic = false
 	if not viewport.is_input_handled():
 		viewport.unhandled_input(event)
 	viewport.set_handle_input_locally(local_handling)
@@ -1998,6 +2076,7 @@ func set_controller_surface(surface):
 		return
 	if not changed:
 		return
+	var hidden = mouse_active or (same_place and dialogue_preselected)
 	controller_selection = -1
 	dialogue_preselected = false
 	for i in range(surface.targets.size()):
@@ -2005,7 +2084,9 @@ func set_controller_surface(surface):
 			controller_selection = i
 	if controller_selection < 0 and surface.context != "room" and not surface.targets.empty():
 		controller_selection = 0
-	if controller_selection >= 0 and not pointer_pressed:
+	if controller_selection >= 0 and hidden:
+		dialogue_preselected = true
+	elif controller_selection >= 0 and not pointer_pressed:
 		focus_controller_target(controller_selection)
 	cursor_layer.update()
 
@@ -2019,6 +2100,8 @@ func target_ids(surface):
 # margin below the layout switch, or on a 4:3 screen in the empty right end
 # of the original toolbar. It is not needed in a conversation.
 func notes_tray_rect():
+	if adaptive_cutscene:
+		return Rect2()
 	if dialogue_active or adaptive_metadata is Dictionary and adaptive_metadata.get("reason", "") == "conversation" and not adaptive_active:
 		return Rect2()
 	if adaptive_active:
@@ -2092,6 +2175,7 @@ func focus_controller_target(index):
 
 func controller_direction(key):
 	set_pointer_visible(false)
+	mouse_active = false
 	if modal != null:
 		controller_ui_key({"uparrow": KEY_UP, "downarrow": KEY_DOWN, "leftarrow": KEY_LEFT, "rightarrow": KEY_RIGHT}[key], true)
 		controller_ui_key({"uparrow": KEY_UP, "downarrow": KEY_DOWN, "leftarrow": KEY_LEFT, "rightarrow": KEY_RIGHT}[key], false)
@@ -2289,6 +2373,7 @@ func controller_binding_input(event):
 			if pressed:
 				controller_held[token] = action
 				set_pointer_visible(false)
+				mouse_active = false
 			else:
 				controller_held.erase(token)
 			if event is InputEventKey and event.echo:

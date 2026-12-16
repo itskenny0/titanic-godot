@@ -142,6 +142,36 @@ func begin():
 	player.refresh_controller_surface()
 	check(player.controller_selection == -1, "old reply disappears during speech")
 	# Inventory and puzzle directions follow visible positions, not file order.
+	# With a controller plugged in but the mouse in use, a close-up or movie
+	# must not draw a ring around its first target or move the game's pointer.
+	var mouse = InputEventMouseMotion.new()
+	mouse.position = player.game_origin + Vector2(300, 200)
+	mouse.global_position = mouse.position
+	for context in ["panel", "movie"]:
+		recorder.surface = {"context":"room","key":"before " + context,"targets":[]}
+		player.refresh_controller_surface()
+		player._input(mouse)
+		recorder.commands.clear()
+		recorder.surface = {"context":context,"key":"close-up","targets":[
+			{"id":"tap","aim_x":100,"aim_y":100,"w":40,"h":40},{"id":"ok","aim_x":400,"aim_y":340,"w":40,"h":40}]}
+		player.pointer_pressed = true
+		player.refresh_controller_surface()
+		player.pointer_pressed = false
+		check(not player.selection_shown(), "no ring in a new " + context + " while the mouse button is down")
+		recorder.surface.key = "close-up changed"
+		player.refresh_controller_surface()
+		check(not player.selection_shown(), "no ring in a " + context + " for mouse players")
+		recorder.surface.targets.append({"id":"drawer","aim_x":200,"aim_y":200,"w":40,"h":40})
+		player.refresh_controller_surface()
+		check(not player.selection_shown(), "no ring when a " + context + " changes under the mouse")
+		check(recorder.commands.empty() and player.pointer == Vector2(300, 200), "the mouse keeps its place in a " + context)
+		# Picking the controller up again brings the selection back.
+		player.controller_direction("rightarrow")
+		check(player.selection_shown() and not player.pointer_visible, "the D-pad selects in a " + context)
+		player.refresh_controller_surface()
+		recorder.surface = {"context":context,"key":"next " + context,"targets":[{"id":"only","aim_x":50,"aim_y":60,"w":40,"h":40}]}
+		player.refresh_controller_surface()
+		check(player.selection_shown() and player.pointer == Vector2(50, 60), "controller players start on the first target")
 	recorder.surface = {"context":"panel","key":"inventory-grid","targets":[
 		{"id":"bottom-right","aim_x":200,"aim_y":210,"w":24,"h":24},
 		{"id":"top-right","aim_x":200,"aim_y":90,"w":24,"h":24},
